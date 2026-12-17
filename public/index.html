@@ -5406,17 +5406,13 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
   return rows;
  }
  function extractInvoiceTokens(desc){
-  const d=norm(desc),at=d.indexOf('HD');if(at<0)return [];
-  // Parse every invoice number in multi-invoice descriptions, including forms such
-  // as "2 HD 829 827 VA 1 PHAN HD 816 CON NO ...". Do not stop at CON NO:
-  // a later "HD n" can explicitly identify the partially-paid invoice.
-  const head=d.slice(at+2).split(/ CTY | CT TNHH | CT DI | CHUYEN TIEN | CK CTY | MBBIZ/)[0];
-  const tokens=head.match(/[A-Z0-9]+/g)||[],out=[];
-  for(let i=0;i<tokens.length;i++){
-   const t=tokens[i];
-   if(t==='VA'||t==='PHAN'||t==='CON'||t==='NO'||t==='TT'||t==='HET'||t==='DA'||t==='UNG'||t==='TRUOC')continue;
-   if(/\d/.test(t)&&!out.includes(t))out.push(t);
-  }
+  const d=norm(desc),out=[];
+  // Capture the first HD number and an immediately following second invoice
+  // number ("2 HD 829 827"), then every later explicit "HD n" reference.
+  const first=d.match(/HD\s*([A-Z0-9]+)(?:\s+([0-9]{2,}))?/);
+  if(first){if(/\d/.test(first[1]))out.push(first[1]);if(first[2]&&/\d/.test(first[2]))out.push(first[2]);}
+  const re=/HD\s*([A-Z0-9]+)/g;let m;
+  while((m=re.exec(d))!==null){if(/\d/.test(m[1])&&!out.includes(m[1]))out.push(m[1]);}
   return out;
  }
  function dateValue(v){
@@ -5645,7 +5641,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
   // by the payment amount. If the description lists extra/old PN numbers, retain only
   // one uniquely near-exact PN; otherwise leave the UNC for manual review.
   for(const p of explicitPayments){
-   if(p.invoices.length<2)continue;
+   if(p.invoices.length<2||p.partialToken)continue;
    const linked=p.invoices.slice();
    const linkedTotal=linked.reduce((sum,inv)=>sum+inv.total,0);
    if(linkedTotal<=p.amount+1.000001)continue;
@@ -5792,7 +5788,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
   // If text references include a misleading/old PN number, recover only when there is
   // one unique amount-exact group containing at least one explicitly referenced PN.
   // This prevents an incorrect extra token from blocking the remaining PN (e.g. 1056 + 1058).
-  for(const p of payments.filter(p=>p.invoices.length&&p.amount>0.005)){
+  for(const p of payments.filter(p=>p.invoices.length&&p.amount>0.005&&!p.partialToken)){
    const linkedTotal=p.invoices.reduce((sum,inv)=>sum+inv.total,0);
    if(Math.abs(linkedTotal-p.amount)<=1)continue;
    const eligible=invoices.filter(inv=>
@@ -5895,7 +5891,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
   // guard, so validate the final graph before calculating connected-group balances.
   // A single UNC/PC may cover multiple PN only when those PN totals fit the payment.
   for(const p of payments){
-   if(p.invoices.length<2)continue;
+   if(p.invoices.length<2||p.partialToken)continue;
    const linked=p.invoices.slice();
    const linkedTotal=linked.reduce((sum,inv)=>sum+inv.total,0);
    if(linkedTotal<=p.amount+1.000001)continue;
@@ -5931,7 +5927,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
   // as a legitimate partial payment (it may be settled by another UNC/PC).
   const MAX_GROUP_VARIANCE=10000.000001;
   for(const p of payments){
-   if(!p.invoices.length)continue;
+   if(!p.invoices.length||p.partialToken)continue;
    const linkedTotal=p.invoices.reduce((sum,inv)=>sum+inv.total,0);
    const groupVariance=Math.abs(linkedTotal-p.amount);
    if(p.invoices.length<2||groupVariance<=MAX_GROUP_VARIANCE)continue;
