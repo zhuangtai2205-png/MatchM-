@@ -6168,6 +6168,46 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
   // Do not rebuild PN-payment groups or overwrite K cells with a second allocation
   // algorithm here: that caused the exported workbook to disagree with the screen.
   // The numeric K values were copied from rec.result above, row-for-row.
+  // Restore auditable Excel formulas from the FINAL allocation graph (no second matching pass).
+  // Each connected group counts every payment once and every PN once; PKT deductions
+  // are subtracted from PN gross totals using the original PKT source rows.
+  const formulaVisitedInvoices=new Set(),formulaVisitedPayments=new Set();
+  for(const startInv of invoices){
+   if(formulaVisitedInvoices.has(startInv)||startInv._adjustedPair)continue;
+   const groupInvoices=[],groupPayments=[],queue=[{type:'i',item:startInv}];
+   formulaVisitedInvoices.add(startInv);
+   while(queue.length){
+    const node=queue.shift();
+    if(node.type==='i'){
+     groupInvoices.push(node.item);
+     (node.item.payments||[]).forEach(p=>{if(!formulaVisitedPayments.has(p)){formulaVisitedPayments.add(p);queue.push({type:'p',item:p});}});
+    }else{
+     groupPayments.push(node.item);
+     (node.item.invoices||[]).forEach(inv=>{if(!formulaVisitedInvoices.has(inv)){formulaVisitedInvoices.add(inv);queue.push({type:'i',item:inv});}});
+    }
+   }
+   const anchor=groupInvoices[0]?.rows?.[0];
+   const anchorRow=anchor?exportExcelRow.get(anchor):null;
+   if(!anchor||!anchorRow||anchor.result===''||anchor.result===null||anchor.result===undefined)continue;
+   const grossRows=groupInvoices.map(inv=>invoiceAnchorRow.get(inv)).filter(Boolean);
+   if(!grossRows.length)continue;
+   const grossExpr='SUM('+grossRows.map(r=>'G'+r).join(',')+')';
+   const pktTerms=groupInvoices.flatMap(inv=>(inv.pktGroups||[]).map(pkt=>{
+    const rows=(pkt.rows||[]).map(rec=>exportExcelRow.get(rec)).filter(Boolean);
+    return rows.length?'ABS(SUM('+rows.map(r=>'E'+r).join(',')+')-SUM('+rows.map(r=>'F'+r).join(',')+'))':null;
+   })).filter(Boolean);
+   const pktExpr=pktTerms.length?'('+pktTerms.join('+')+')':'0';
+   const netPnExpr='('+grossExpr+'-'+pktExpr+')';
+   const paymentRows=groupPayments.map(p=>exportExcelRow.get(p.rec)).filter(Boolean);
+   const formula=paymentRows.length?'SUM('+paymentRows.map(r=>'E'+r).join(',')+')-'+netPnExpr:netPnExpr;
+   setFormula('K'+anchorRow,formula,anchor.result);
+  }
+  // Unmatched UNC/PC remains visible as an amount to review, with a live formula.
+  for(const p of payments){
+   if(p.invoices.length)continue;
+   const row=exportExcelRow.get(p.rec);
+   if(row&&p.rec.result!==''&&p.rec.result!==null&&p.rec.result!==undefined)setFormula('K'+row,'E'+row,p.rec.result);
+  }
   const matchedDifferenceCells=resultRows.map((rec,i)=>{
    const status=String(rec.status??'').toUpperCase();
    if(!status.startsWith('DƯ LẺ')&&!status.startsWith('DU LE'))return null;
