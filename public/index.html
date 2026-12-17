@@ -6163,54 +6163,16 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
    const formula='SUM('+creditRefs.join(',')+')-SUM('+debitRefs.join(',')+')';
    setFormula('G'+excelRow,formula,inv.grossTotal);
   });
-  // Build the same connected PN-payment groups used by the on-screen result.
-  const parent=new Map();
-  const find=x=>{if(!parent.has(x))parent.set(x,x);let p=parent.get(x);if(p!==x){p=find(p);parent.set(x,p);}return p;};
-  const unite=(a,b)=>{const ra=find(a),rb=find(b);if(ra!==rb)parent.set(rb,ra);};
-  payments.forEach(p=>(p.invoices||[]).forEach(inv=>unite(inv,p)));
-  const groups=new Map();
-  invoices.forEach(inv=>{const root=find(inv);if(!groups.has(root))groups.set(root,{invoices:[],payments:[]});groups.get(root).invoices.push(inv);});
-  payments.forEach(p=>{if(!p.invoices||!p.invoices.length)return;const root=find(p);if(!groups.has(root))groups.set(root,{invoices:[],payments:[]});groups.get(root).payments.push(p);});
-  // Track one result cell per matched group so the DƯ LẺ summary excludes
-  // unpaid PN and UNC/PC vouchers that have no PN.
-  const matchedDifferenceCells=[];
-  groups.forEach(group=>{
-   const invoiceRows=group.invoices.map(inv=>invoiceAnchorRow.get(inv)).filter(Boolean);
-   const paymentRows=group.payments.map(p=>exportExcelRow.get(p.rec)).filter(Boolean);
-   if(!invoiceRows.length||!paymentRows.length)return;
-   const anchor=group.invoices[0].rows&&group.invoices[0].rows[0];
-   const anchorRow=anchor&&exportExcelRow.get(anchor);
-   if(!anchorRow)return;
-   const linkedPktGroups=[...new Set(group.invoices.flatMap(inv=>inv.pktGroups||[]))];
-   const pktDeductionFormula=linkedPktGroups.map(pkt=>{const rows=pkt.rows.map(rec=>exportExcelRow.get(rec)).filter(Boolean);if(!rows.length)return '0';return 'ABS(SUM('+rows.map(r=>'E'+r).join(',')+')-SUM('+rows.map(r=>'F'+r).join(',')+'))';}).join('+')||'0';
-   const formula='SUM('+paymentRows.map(r=>'E'+r).join(',')+')-SUM('+invoiceRows.map(r=>'G'+r).join(',')+')+'+pktDeductionFormula;
-   const value=group.payments.reduce((sum,p)=>sum+p.amount,0)-group.invoices.reduce((sum,inv)=>sum+inv.total,0);
-   setFormula('K'+anchorRow,formula,value);
-   matchedDifferenceCells.push('K'+anchorRow);
-  });
-  // Each unpaid PN has its own formula result (PN total), and remains classified
-  // separately from a matched group with a small residual.
-  invoices.forEach(inv=>{
-   if(inv.payments&&inv.payments.length)return;
-   const anchor=inv.rows&&inv.rows[0],excelRow=anchor&&exportExcelRow.get(anchor);
-   if(!excelRow||inv._adjustedPair)return;
-   const linkedPktGroups=inv.pktGroups||[];
-   const pktDeductionFormula=linkedPktGroups.map(pkt=>{const rows=pkt.rows.map(rec=>exportExcelRow.get(rec)).filter(Boolean);if(!rows.length)return '0';return 'ABS(SUM('+rows.map(r=>'E'+r).join(',')+')-SUM('+rows.map(r=>'F'+r).join(',')+'))';}).join('+')||'0';
-   setFormula('K'+excelRow,'G'+excelRow+'-'+pktDeductionFormula,inv.total);
-  });
-  // Each unmatched UNC/PC keeps its own amount as the result, not part of DƯ LẺ.
-  payments.forEach(payment=>{
-   const rec=payment.rec,excelRow=exportExcelRow.get(rec);
-   if(!excelRow)return;
-   const linkedRows=[...new Set((payment.invoices||[]).map(inv=>invoiceAnchorRow.get(inv)).filter(Boolean))];
-   if(!linkedRows.length){
-    setFormula('K'+excelRow,'E'+excelRow,payment.amount);
-    return;
-   }
-   // A payment already linked to PN has no separate KẾT QUẢ on the web screen.
-   // Keep its export cell blank; the final difference belongs only to the PN group anchor.
-   // Writing a second payment-level difference here duplicated/misrepresented the web result.
-  });
+  // KẾT QUẢ is the authoritative result already calculated and displayed on the web.
+  // Do not rebuild PN-payment groups or overwrite K cells with a second allocation
+  // algorithm here: that caused the exported workbook to disagree with the screen.
+  // The numeric K values were copied from rec.result above, row-for-row.
+  const matchedDifferenceCells=resultRows.map((rec,i)=>{
+   const status=String(rec.status??'').toUpperCase();
+   if(!status.startsWith('DƯ LẺ')&&!status.startsWith('DU LE'))return null;
+   const row=topRows.length+2+i;
+   return 'K'+row;
+  }).filter(Boolean);
   const totalExcelRow=topRows.length+resultRows.length+2;
   setFormula('E'+totalExcelRow,'SUM(E'+dataStart+':E'+dataEnd+')',totalDebit);
   setFormula('F'+totalExcelRow,'SUM(F'+dataStart+':F'+dataEnd+')',totalCredit);
