@@ -5645,9 +5645,9 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
    if(p.invoices.length<2||p.partialToken)continue;
    const linked=p.invoices.slice();
    const linkedTotal=linked.reduce((sum,inv)=>sum+inv.total,0);
-   if(linkedTotal<=p.amount+5000.000001)continue;
+   if(linkedTotal<=p.amount+10000.000001)continue;
    const near=linked.map(inv=>({inv,diff:Math.abs(inv.total-p.amount)}))
-    .filter(x=>x.diff<=5000.000001).sort((a,b)=>a.diff-b.diff);
+    .filter(x=>x.diff<=10000.000001).sort((a,b)=>a.diff-b.diff);
    let keep=null;
    if(near.length&&(!near[1]||near[1].diff-near[0].diff>0.005))keep=[near[0].inv];
    if(!keep){
@@ -5895,9 +5895,9 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
    if(p.invoices.length<2||p.partialToken)continue;
    const linked=p.invoices.slice();
    const linkedTotal=linked.reduce((sum,inv)=>sum+inv.total,0);
-   if(linkedTotal<=p.amount+5000.000001)continue;
+   if(linkedTotal<=p.amount+10000.000001)continue;
    const near=linked.map(inv=>({inv,diff:Math.abs(inv.total-p.amount)}))
-    .filter(x=>x.diff<=5000.000001).sort((a,b)=>a.diff-b.diff);
+    .filter(x=>x.diff<=10000.000001).sort((a,b)=>a.diff-b.diff);
    let keep=null;
    if(near.length&&(!near[1]||near[1].diff-near[0].diff>0.005))keep=[near[0].inv];
    if(!keep){
@@ -5926,7 +5926,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
   // exact group exists, release the tentative links instead of reporting a
   // misleading matched group. A single PN with a smaller payment is retained
   // as a legitimate partial payment (it may be settled by another UNC/PC).
-  const MAX_GROUP_VARIANCE=5000.000001;
+  const MAX_GROUP_VARIANCE=10000.000001;
   for(const p of payments){
    if(!p.invoices.length||p.partialToken)continue;
    const linkedTotal=p.invoices.reduce((sum,inv)=>sum+inv.total,0);
@@ -6004,7 +6004,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
      const remaining=roundMoney(inv.total-alreadyPaid);
      return {inv,remaining,diff:Math.abs(remaining-p.amount),dateGap:Math.abs(dateValue(inv.date)-dateValue(p.date)),sourceIndex:inv.rows?.[0]?._idx??0};
     })
-    .filter(x=>x.diff<=5000.000001)
+    .filter(x=>x.diff<=10000.000001)
     .sort((a,b)=>a.diff-b.diff||a.dateGap-b.dateGap||a.sourceIndex-b.sourceIndex);
    if(!candidates.length)continue;
    // If two different PN have the same amount/date evidence, do not guess.
@@ -6021,7 +6021,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
    chosen.payments.push(p);
   }
   // Connected groups allow one payment to cover several invoices and several payments to cover one invoice.
-  const SMALL_RESIDUAL_LIMIT=5000;
+  const SMALL_RESIDUAL_LIMIT=10000;
   let oddAmount=0;
   // Explicit multi-invoice bank memo with a named partial invoice:
   // allocate full referenced PN first, then the remaining payment to the PN
