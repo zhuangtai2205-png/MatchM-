@@ -5406,11 +5406,18 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
   return rows;
  }
  function extractInvoiceTokens(desc){
-  const d=norm(desc);const at=d.indexOf('HD');if(at<0)return [];
-  // Only parse the invoice reference after HD; stop before advance/balance notes
-  // so amounts such as "DA UNG TRUOC 240" are never mistaken for invoice numbers.
-  const segment=d.slice(at+2).split(/ DA UNG TRUOC | CON NO | TT HET | TT 1 PHAN | CTY | CT TNHH | CT DI | CHUYEN TIEN | CK CTY /)[0];
-  return (segment.match(/[A-Z0-9]+/g)||[]).filter(t=>/\d/.test(t));
+  const d=norm(desc),at=d.indexOf('HD');if(at<0)return [];
+  // Parse every invoice number in multi-invoice descriptions, including forms such
+  // as "2 HD 829 827 VA 1 PHAN HD 816 CON NO ...". Do not stop at CON NO:
+  // a later "HD n" can explicitly identify the partially-paid invoice.
+  const head=d.slice(at+2).split(/ CTY | CT TNHH | CT DI | CHUYEN TIEN | CK CTY | MBBIZ/)[0];
+  const tokens=head.match(/[A-Z0-9]+/g)||[],out=[];
+  for(let i=0;i<tokens.length;i++){
+   const t=tokens[i];
+   if(t==='VA'||t==='PHAN'||t==='CON'||t==='NO'||t==='TT'||t==='HET'||t==='DA'||t==='UNG'||t==='TRUOC')continue;
+   if(/\d/.test(t)&&!out.includes(t))out.push(t);
+  }
+  return out;
  }
  function dateValue(v){
   if(v instanceof Date&&!isNaN(v))return v.getTime();
@@ -5451,7 +5458,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
   records.forEach((rec,idx)=>{const r=rec.base;const code=norm(r[0]).replace(/ /g,'').toUpperCase();const no=String(r[1]??'').trim();const debit=num(r[4]),credit=num(r[5]);const docDate=dateAt(r);const dateKey=dateValue(docDate);const dateStamp=Number.isFinite(dateKey)?Math.floor(dateKey/86400000):'NO_DATE';const key=code+'|'+norm(no)+'|'+dateStamp;rec.result='';rec.status='chưa ghép';rec.totalPN='';rec._idx=idx;if(code.startsWith('PN')&&no)rec._invoiceKey=key;
    if(code.startsWith('PN')&&no){if(!invoiceMap.has(key))invoiceMap.set(key,{key,code,no,numberToken:norm(no).replace(/ /g,''),rows:[],total:0,payments:[],date:docDate});const inv=invoiceMap.get(key);inv.rows.push(rec);inv.total+=credit-debit;const currentDate=dateValue(inv.date),rowDate=dateValue(docDate);if(Number.isFinite(rowDate)&&(!Number.isFinite(currentDate)||rowDate<currentDate))inv.date=docDate;}
    if(code.startsWith('PKT')&&no){const pktKey=norm(no);if(!pktMap.has(pktKey))pktMap.set(pktKey,{key:pktKey,no,numberToken:norm(no).replace(/ /g,''),rows:[],total:0,date:docDate,invoice:null});const pkt=pktMap.get(pktKey);pkt.rows.push(rec);pkt.total+=debit-credit;const currentDate=dateValue(pkt.date),rowDate=dateValue(docDate);if(Number.isFinite(rowDate)&&(!Number.isFinite(currentDate)||rowDate<currentDate))pkt.date=docDate;}
-   const pType=paymentType(code);if(pType)payments.push({rec,code:String(r[0]??''),type:pType,amount:debit,tokens:extractInvoiceTokens(r[2]),date:docDate,invoices:[]});
+   const pType=paymentType(code);if(pType){const descNorm=norm(r[2]);payments.push({rec,code:String(r[0]??''),type:pType,amount:debit,tokens:extractInvoiceTokens(r[2]),partialToken:(descNorm.match(/PHAN\s+HD\s*([A-Z0-9]+)/)||[])[1]||'',date:docDate,invoices:[]});}
   });
   const invoices=[...invoiceMap.values()];
   // PKT is a reward/discount voucher, not a payment. Deduct its debit-credit total
@@ -6019,11 +6026,43 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
   // Connected groups allow one payment to cover several invoices and several payments to cover one invoice.
   const SMALL_RESIDUAL_LIMIT=10000;
   let oddAmount=0;
+  // Explicit multi-invoice bank memo with a named partial invoice:
+  // allocate full referenced PN first, then the remaining payment to the PN
+  // explicitly introduced by "PHAN HD". This avoids treating the whole UNC
+  // as the value of every linked PN and preserves the unpaid balance on that PN.
+  const explicitPartialInvoices=new Set(),explicitPartialPayments=new Set();
+  for(const p of payments){
+   if(!p.partialToken||p.invoices.length<2||p.amount<=0.005)continue;
+   const partialMatches=p.invoices.filter(inv=>inv.numberToken===p.partialToken||inv.numberToken.startsWith(p.partialToken));
+   if(partialMatches.length!==1)continue;
+   const partialInv=partialMatches[0],fullInvoices=p.invoices.filter(inv=>inv!==partialInv);
+   const fullTotal=fullInvoices.reduce((sum,inv)=>sum+inv.total,0);
+   const partialAmount=roundMoney(p.amount-fullTotal);
+   const already=partialInv.payments.filter(existing=>existing!==p&&existing.invoices.length===1).reduce((sum,existing)=>sum+existing.amount,0);
+   if(partialAmount<=0.005||partialAmount>partialInv.total-already+1.000001)continue;
+   if(Math.abs(fullTotal+partialAmount-p.amount)>1.000001)continue;
+   p._explicitAllocations=fullInvoices.map(inv=>({inv,amount:inv.total})).concat([{inv:partialInv,amount:partialAmount}]);
+   explicitPartialPayments.add(p);
+   p.invoices.forEach(inv=>explicitPartialInvoices.add(inv));
+  }
   // A voucher may contain several source rows (for example TK 1561 and VAT 13311).
   // Keep the calculated amount on its anchor row to avoid double-counting, but
   // propagate the reconciliation status to every original row of that voucher.
   const setInvoiceStatus=(inv,status)=>{(inv.rows||[]).forEach(rec=>{rec.status=status;});};
-  const visitedI=new Set(invoices.filter(inv=>inv._adjustedPair).map(inv=>inv.key)),visitedP=new Set();
+  const visitedI=new Set([...invoices.filter(inv=>inv._adjustedPair).map(inv=>inv.key),...Array.from(explicitPartialInvoices).map(inv=>inv.key)]),visitedP=new Set();
+  // Reconcile invoices touched by an explicit partial-payment allocation one by one.
+  // Other payments already linked to the partial PN (e.g. an earlier UNC) count
+  // toward its balance; the multi-PN UNC contributes only its allocated remainder.
+  for(const inv of explicitPartialInvoices){
+   const allocated=inv.payments.reduce((sum,p)=>sum+(p._explicitAllocations?.find(x=>x.inv===inv)?.amount??(explicitPartialPayments.has(p)?0:p.amount)),0);
+   const diff=roundMoney(allocated-inv.total),absDiff=Math.abs(diff),pct=inv.total>0?absDiff/inv.total*100:0;
+   const status=absDiff<=0.005?'ok':(absDiff<=SMALL_RESIDUAL_LIMIT?'DƯ LẺ - ':'LỆCH ')+(diff<0?'THIẾU ':'DƯ ')+fmt(absDiff)+' ('+pct.toFixed(2).replace('.',',')+'%)';
+   setInvoiceStatus(inv,status);
+   inv.rows[0].totalPN=inv.grossTotal;
+   inv.rows[0].result=diff;
+   if(status!=='ok'&&absDiff<=SMALL_RESIDUAL_LIMIT)oddAmount+=absDiff;
+   inv.payments.forEach(p=>{visitedP.add(p.rec._idx);if(p._explicitAllocations){p.rec.status='ok';p.rec.result='';}else{p.rec.status=status;p.rec.result='';}});
+  }
   for(const start of invoices){
    if(visitedI.has(start.key))continue;
    const compI=[],compP=[],queue=[{type:'i',obj:start}];visitedI.add(start.key);
