@@ -5632,7 +5632,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
     // by the group-matching logic instead of being forced onto this one PN.
     const remaining=inv.total-allocatedTotal;
     // Allow a documented multi-invoice payment with an explicit partial-invoice token to pass this per-invoice guard. Its amount is validated after the full invoices are deducted below.
-    if(alreadyAllocated.length&&p.amount>remaining+1.000001&&!(p.partialToken&&p.tokens.length>=2))continue;
+    if(alreadyAllocated.length&&p.amount>remaining+1.000001)continue;
     p.invoices.push(inv);
    }
    p.invoices.forEach(inv=>{if(!inv.payments.includes(p))inv.payments.push(p)});
@@ -6033,7 +6033,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
    const partialMatches=p.invoices.filter(inv=>inv.numberToken===p.partialToken||inv.numberToken.startsWith(p.partialToken));
    if(partialMatches.length!==1)continue;
    const partialInv=partialMatches[0],fullInvoices=p.invoices.filter(inv=>inv!==partialInv);
-   const fullTotal=fullInvoices.reduce((sum,inv)=>{const alreadyPaid=inv.payments.filter(existing=>existing!==p&&existing.invoices.length===1).reduce((paid,existing)=>paid+existing.amount,0);return sum+Math.max(0,roundMoney(inv.total-alreadyPaid));},0);
+   const fullTotal=fullInvoices.reduce((sum,inv)=>sum+inv.total,0);
    const partialAmount=roundMoney(p.amount-fullTotal);
    const already=partialInv.payments.filter(existing=>existing!==p&&existing.invoices.length===1).reduce((sum,existing)=>sum+existing.amount,0);
    if(partialAmount<=0.005||partialAmount>partialInv.total-already+1.000001)continue;
