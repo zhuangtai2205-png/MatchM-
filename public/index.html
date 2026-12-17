@@ -5578,6 +5578,28 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
   }
   // Global priority: resolve all UNC payments before any PC payment can claim a PN.
   payments.sort((a,b)=>a.type===b.type?0:(a.type==='UNC'?-1:1));
+  // Lock fully settled PN across every matching pass. For shared UNC/PC,
+  // determine settlement at the connected-group level instead of counting the
+  // full shared payment against each individual PN.
+  function invoiceIsFullyPaid(inv){
+   const seenInvoices=new Set(),seenPayments=new Set(),queue=[{type:'i',item:inv}];
+   while(queue.length){
+    const node=queue.shift();
+    if(node.type==='i'){
+     if(seenInvoices.has(node.item))continue;
+     seenInvoices.add(node.item);
+     (node.item.payments||[]).forEach(p=>{if(!seenPayments.has(p))queue.push({type:'p',item:p})});
+    }else{
+     if(seenPayments.has(node.item))continue;
+     seenPayments.add(node.item);
+     (node.item.invoices||[]).forEach(other=>{if(!seenInvoices.has(other))queue.push({type:'i',item:other})});
+    }
+   }
+   if(!seenPayments.size)return false;
+   const invoiceTotal=[...seenInvoices].reduce((sum,item)=>sum+Math.max(0,item.total||0),0);
+   const paymentTotal=[...seenPayments].reduce((sum,item)=>sum+Math.max(0,item.amount||0),0);
+   return paymentTotal>=invoiceTotal-1.000001;
+  }
   // Resolve explicit invoice references in UNC descriptions.
   // Exact voucher number wins; if the description abbreviates a number (e.g. "HD 53"
   // for voucher "53A"), allow a prefix only when it uniquely identifies one PN
@@ -5589,7 +5611,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
   // already cover its total (with the existing 1-dong rounding tolerance).
   const explicitPayments=[...payments].sort((a,b)=>a.type===b.type?(dateValue(a.date)-dateValue(b.date)):(a.type==='UNC'?-1:1));
   for(const p of explicitPayments){
-   const eligible=invoices.filter(inv=>!inv._adjustedPair&&inv.total>0.005&&within60Days(inv.date,p.date));
+   const eligible=invoices.filter(inv=>!inv._adjustedPair&&!invoiceIsFullyPaid(inv)&&inv.total>0.005&&within60Days(inv.date,p.date));
    for(const token of p.tokens){
     const exact=eligible.filter(inv=>inv.numberToken===token);
     const matches=exact.length?exact:eligible.filter(inv=>inv.numberToken.startsWith(token));
@@ -5768,6 +5790,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
    if(Math.abs(linkedTotal-p.amount)<=1)continue;
    const eligible=invoices.filter(inv=>
     !inv._adjustedPair &&
+    !invoiceIsFullyPaid(inv) &&
     inv.total>0.005 &&
     within60Days(inv.date,p.date) &&
     inv.payments.every(existing=>existing===p)
@@ -5792,7 +5815,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
    // Pick the unique nearest-dated whole PN; if dates are effectively tied, leave
    // the payment unmatched for manual review rather than creating a cross-PN group.
    if(!p.invoices.length){
-    const wholeCandidates=invoices.filter(inv=>!inv.payments.length&&!inv._adjustedPair&&inv.total>0.005&&within60Days(inv.date,p.date)&&Math.abs(inv.total-p.amount)<=1000.000001)
+    const wholeCandidates=invoices.filter(inv=>!invoiceIsFullyPaid(inv)&&!inv.payments.length&&!inv._adjustedPair&&inv.total>0.005&&within60Days(inv.date,p.date)&&Math.abs(inv.total-p.amount)<=1000.000001)
      .map(inv=>({inv,diff:Math.abs(inv.total-p.amount),gap:Math.abs(dateValue(inv.date)-dateValue(p.date)),sourceIndex:inv.rows?.[0]?._idx??0}))
      // Amount agreement is the primary evidence; date proximity is only a tie-break.
      .sort((a,b)=>a.diff-b.diff||a.gap-b.gap||a.sourceIndex-b.sourceIndex);
@@ -5843,7 +5866,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
      if(inv.payments.some(existing=>existing.invoices.length!==1))return 0;
      return inv.total-inv.payments.reduce((sum,existing)=>sum+existing.amount,0);
     };
-    const available=invoices.filter(inv=>!inv._adjustedPair&&balanceOf(inv)>0.005&&within60Days(inv.date,p.date));
+    const available=invoices.filter(inv=>!invoiceIsFullyPaid(inv)&&!inv._adjustedPair&&balanceOf(inv)>0.005&&within60Days(inv.date,p.date));
     const subset=preferredPaymentSubset(available,p.amount,inv=>balanceOf(inv),14,p.date);
     if(subset){subset.forEach(inv=>{if(!inv.payments.includes(p))inv.payments.push(p);if(!p.invoices.includes(inv))p.invoices.push(inv)});groupChanged=true;}
    }
@@ -5852,7 +5875,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
   // Exact-value duplicate-PN tie-break: choose one nearest PN; on same-day ties use source order.
   for(const p of payments.filter(p=>!p.invoices.length&&p.amount>0.005).sort((a,b)=>(dateValue(a.date)-dateValue(b.date))||((a.rec?._idx??0)-(b.rec?._idx??0)))){
    const claimed=inv=>payments.some(other=>other!==p&&(other.invoices||[]).includes(inv));
-   const exact=invoices.filter(inv=>!inv._adjustedPair&&!claimed(inv)&&inv.total>0.005&&within60Days(inv.date,p.date)&&Math.abs(inv.total-p.amount)<=0.005)
+   const exact=invoices.filter(inv=>!invoiceIsFullyPaid(inv)&&!inv._adjustedPair&&!claimed(inv)&&inv.total>0.005&&within60Days(inv.date,p.date)&&Math.abs(inv.total-p.amount)<=0.005)
     .sort((a,b)=>{
      const da=dateValue(a.date),db=dateValue(b.date);
      if(Number.isFinite(da)&&Number.isFinite(db)&&da!==db)return da-db;
@@ -5966,7 +5989,7 @@ header{width:100%!important;max-width:none!important;margin-inline:0!important;p
    .sort((a,b)=>(dateValue(a.date)-dateValue(b.date))||((a.rec?._idx??0)-(b.rec?._idx??0)));
   for(const p of finalNearPayments){
    const candidates=invoices.filter(inv=>{
-     if(inv._adjustedPair||inv.total<=0.005||!within60Days(inv.date,p.date))return false;
+     if(invoiceIsFullyPaid(inv)||inv._adjustedPair||inv.total<=0.005||!within60Days(inv.date,p.date))return false;
      if(inv.payments.some(existing=>existing.invoices.length!==1))return false;
      const alreadyPaid=inv.payments.reduce((sum,existing)=>sum+existing.amount,0);
      const remaining=roundMoney(inv.total-alreadyPaid);
